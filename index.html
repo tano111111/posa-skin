@@ -11,8 +11,9 @@
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,sans-serif}
 #app{display:grid;grid-template-columns:1fr 292px;height:100%}
 #view{position:relative;min-width:0;overflow:hidden;background:var(--bg)}
+#bg{position:absolute;pointer-events:none}
 #view.checker{background:repeating-conic-gradient(#2a2d35 0 25%,#1d2027 0 50%) 0 0/24px 24px}
-#view canvas{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#view canvas:not(#bg){display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #frame{position:absolute;border:1px dashed #ffffff45;box-shadow:0 0 0 4000px #0006;pointer-events:none}
 .float{position:absolute;z-index:2;background:#171a21e8;border:1px solid var(--line);border-radius:10px;padding:6px}
 #toolbar{top:10px;left:50%;transform:translateX(-50%);display:flex;gap:4px;white-space:nowrap}
@@ -42,6 +43,12 @@ input[type=color]{width:100%;height:30px;background:none;border:0}
 input[type=checkbox]{accent-color:var(--accent)}
 label.chk{display:flex;gap:7px;align-items:center}
 small{color:var(--muted)}
+#presets{max-height:270px;overflow-y:auto;align-content:start}
+#scenes{max-height:230px;overflow-y:auto}
+#images .row button:not(.name){flex:0 0 auto}
+#images .row button.name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left}
+[hidden]{display:none!important}
+input[type=search]{background:#222733;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 9px;font:inherit}
 #saved .row button.name{flex:1;text-align:left}
 body.preview #app,body.noside #app{grid-template-columns:1fr;grid-template-rows:100%}
 body.noside aside{display:none}
@@ -52,6 +59,7 @@ body.preview aside,body.preview #parts,body.preview #toolbar>:not(#bPreview){dis
 <body>
 <div id="app">
  <main id="view">
+  <canvas id="bg"></canvas>
   <div id="frame"></div>
   <nav id="toolbar" class="float">
    <button id="bUndo" title="Ctrl+Z">↶ Annulla</button>
@@ -70,8 +78,12 @@ body.preview aside,body.preview #parts,body.preview #toolbar>:not(#bPreview){dis
    <div class="row"><button id="bResetPart">Reset parte</button><button id="bResetPose">Reset posa</button></div>
    <small>Clicca il modello per scegliere una parte. Clicca di nuovo su avambraccio o stinco per piegare gomito o ginocchio.</small>
   </div></details>
-  <details open><summary>Pose</summary><div>
+  <details open><summary>Pose <small id="poseCount"></small></summary><div>
+   <input type="search" id="poseSearch" placeholder="Cerca una posa…" aria-label="Cerca una posa">
+   <select id="poseCat" aria-label="Categoria"></select>
    <div id="presets" class="grid"></div>
+   <div class="row"><button id="bMirror">⇋ Specchia</button><button id="bGround">Appoggia a terra</button></div>
+   <small>Le tue pose salvate:</small>
    <input type="text" id="poseName" placeholder="Nome della posa" maxlength="40">
    <div id="saved"></div>
    <div class="row"><button id="bExportPose">Esporta JSON</button><button id="bImportPose">Importa JSON</button></div>
@@ -97,9 +109,15 @@ body.preview aside,body.preview #parts,body.preview #toolbar>:not(#bPreview){dis
    <label class="row"><span>Colore luce</span><input type="color" id="lightColor" value="#ffffff"></label>
    <label class="chk"><input type="checkbox" id="shadow" checked> Ombra a terra</label>
   </div></details>
-  <details><summary>Sfondo</summary><div>
-   <select id="bgMode"><option value="checker">Scacchiera (PNG trasparente)</option><option value="transparent">Trasparente</option><option value="solid">Tinta unita</option></select>
-   <input type="color" id="bgColor" value="#5a7fb8">
+  <details open><summary>Sfondo</summary><div>
+   <select id="bgMode" aria-label="Tipo di sfondo"><option value="checker">Scacchiera (PNG trasparente)</option><option value="transparent">Trasparente</option><option value="solid">Tinta unita</option><option value="gradient">Sfumatura</option><option value="scene">Scenario</option><option value="image">Immagine mia</option></select>
+   <input type="color" id="bgColor" value="#5a7fb8" aria-label="Colore">
+   <div id="gradBox" class="row"><input type="color" id="grad1" value="#6a5cff" aria-label="Colore in alto"><input type="color" id="grad2" value="#ff8a5c" aria-label="Colore in basso"></div>
+   <div id="scenes" class="grid"></div>
+   <button id="bImage">+ Aggiungi immagini</button>
+   <input type="file" id="fImage" accept="image/*" multiple hidden>
+   <div id="images"></div>
+   <div id="imageSliders"></div>
    <label class="chk"><input type="checkbox" id="grid" checked> Griglia pavimento</label>
   </div></details>
   <details open><summary>Esporta PNG</summary><div>
@@ -161,7 +179,7 @@ try {
 } catch (e) { say('WebGL non è disponibile in questo browser.', true); throw e; }
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
-view.prepend(renderer.domElement);
+$('bg').after(renderer.domElement); // sopra lo sfondo
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 0.5, 2000);
@@ -385,7 +403,7 @@ for (const [id, name, sub] of [...JOINTS, ['root', 'Tutto il corpo']]) {
 const rotSet = ['X', 'Y', 'Z'].map((axis, i) => slider($('rotSliders'), 'Rotaz. ' + axis, -180, 180, 1, 0, v => {
   const o = target(), r = getRot(o); r[i] = v; setRot(o, r); syncRoot();
 }, commit));
-const rootSet = ['Sposta X', 'Altezza', 'Sposta Z'].map((label, i) => slider($('rootSliders'), label, -24, 24, 0.5, 0, v => {
+const rootSet = ['Sposta X', 'Altezza', 'Sposta Z'].map((label, i) => slider($('rootSliders'), label, -48, 48, 0.1, 0, v => {
   character.position.setComponent(i, v);
 }, commit));
 const rootRotSet = slider($('rootSliders'), 'Gira', -180, 180, 1, 0, v => {
@@ -474,15 +492,162 @@ $('bResetPart').onclick = () => {
 };
 $('bResetPose').onclick = () => { setPose({}); commit(); };
 
-const PRESETS = {
+// Sigle: h testa, t busto, a braccio, e gomito, l gamba, k ginocchio; R destra, L sinistra
+const SHORT = { h: 'head', t: 'torso', aR: 'armR', eR: 'elbowR', aL: 'armL', eL: 'elbowL', lR: 'legR', kR: 'kneeR', lL: 'legL', kL: 'kneeL' };
+// valori: [X, Y, Z] in gradi (un numero solo = X). rot/x/z/air riguardano tutto il corpo
+const LIBRARY = {
+ 'Base': {
   'In piedi': {},
-  'Camminata': { parts: { armR: [-30, 0, 0], armL: [30, 0, 0], legR: [30, 0, 0], legL: [-30, 0, 0], elbowR: [-15, 0, 0], elbowL: [-15, 0, 0], kneeR: [12, 0, 0] } },
-  'Saluto': { parts: { head: [0, 0, 8], armR: [0, 0, -130], elbowR: [0, 0, -35], armL: [0, 0, 4] } },
-  'Seduto': { root: { position: [0, -10, 0] }, parts: { legR: [-90, -8, 0], legL: [-90, 8, 0], armR: [-30, 0, 0], armL: [-30, 0, 0], elbowR: [-20, 0, 0], elbowL: [-20, 0, 0] } },
-  'Braccio alzato': { parts: { head: [-12, -10, 0], torso: [0, -8, 0], armR: [0, 0, -170], armL: [20, 0, 18], elbowL: [-60, 0, 0], legR: [0, 0, -6], legL: [0, 0, 6] } },
-  'Corsa': { root: { position: [0, 1, 0] }, parts: { torso: [10, 0, 0], head: [-8, 0, 0], armR: [-60, 0, 0], armL: [50, 0, 0], elbowR: [-70, 0, 0], elbowL: [-70, 0, 0], legR: [45, 0, 0], legL: [-50, 0, 0], kneeR: [70, 0, 0], kneeL: [25, 0, 0] } },
+  'Rilassato': { h:[4,6,0], aR:[0,0,-6], aL:[0,0,6], lR:[0,0,-3], lL:[0,0,3] },
+  'T-pose': { aR:[0,0,-90], aL:[0,0,90] },
+  'A-pose': { aR:[0,0,-40], aL:[0,0,40], lR:[0,0,-8], lL:[0,0,8] },
+  'Braccia conserte': { aR:[-35,25,0], eR:[-70,60,0], aL:[-45,-25,0], eL:[-70,-60,0] },
+  'Mani sui fianchi': { aR:[0,0,-40], eR:[0,0,80], aL:[0,0,40], eL:[0,0,-80], lR:[0,0,-7], lL:[0,0,7] },
+  'Mani dietro': { aR:[30,0,8], eR:[0,0,35], aL:[30,0,-8], eL:[0,0,-35] },
+  'Pensieroso': { h:[12,-8,6], aR:[-45,30,0], eR:[-110,0,0], aL:[-30,-35,0], eL:[-40,-60,0] },
+  'Testa inclinata': { h:[0,0,18] },
+  'Guarda in alto': { h:-35, aR:[0,0,-5], aL:[0,0,5] },
+  'Guarda indietro': { t:[0,35,0], h:[0,60,0], lR:[5,0,0], lL:[-5,0,0] },
+ },
+ 'Movimento': {
+  'Camminata': { aR:-30, aL:30, lR:30, lL:-30, eR:-15, eL:-15, kR:12 },
+  'Camminata furtiva': { t:25, h:-20, aR:-50, eR:-60, aL:-20, eL:-70, lR:-50, kR:55, lL:10, kL:35 },
+  'Corsa': { t:10, h:-8, aR:-60, aL:50, eR:-70, eL:-70, lR:45, lL:-50, kR:70, kL:25, air:1 },
+  'Scatto': { t:30, h:-25, aR:75, aL:-95, eR:-60, eL:-80, lR:60, kR:75, lL:-75, kL:45, air:2 },
+  'Partenza': { t:55, h:-45, aR:-55, aL:40, eR:-20, eL:-60, lR:-80, kR:100, lL:35, kL:50 },
+  'Salto': { aR:[0,0,-155], aL:[0,0,155], lR:[-25,0,-6], kR:50, lL:[10,0,6], kL:30, air:8 },
+  'Salto a gambe unite': { aR:[-150,0,-15], aL:[-150,0,15], lR:-55, kR:95, lL:-55, kL:95, air:10 },
+  'Salto a stella': { aR:[0,0,-135], aL:[0,0,135], lR:[0,0,-40], lL:[0,0,40], air:7 },
+  'Atterraggio': { t:30, h:-20, aR:[20,0,-65], aL:[-60,0,15], eL:-20, lR:[-70,0,-22], kR:80, lL:[-20,0,28], kL:70 },
+  'Caduta': { rot:[-30,0,12], h:25, aR:[-120,0,-40], aL:[-150,0,50], lR:[-45,0,-15], kR:30, lL:[-10,0,20], kL:60, air:9 },
+  'Volo': { rot:[75,0,0], z:-12, air:12, h:-65, aR:[-175,0,-4], aL:[-175,0,4], lR:[0,0,-3], lL:[8,0,3] },
+  'Nuoto': { rot:[82,0,0], z:-12, air:7, h:-60, aR:-170, aL:20, eL:-30, lR:20, kR:20, lL:-20, kL:10 },
+  'Arrampicata': { h:-30, aR:-165, eR:-15, aL:-100, eL:-60, lR:-75, kR:95, lL:-10, kL:15, air:6 },
+  'Scivolata': { rot:[-55,0,0], z:8, h:40, t:15, aR:[35,0,-30], aL:[-60,0,35], lR:-30, lL:-5, kL:70 },
+ },
+ 'Gesti': {
+  'Saluto': { h:[0,0,8], aR:[0,0,-130], eR:[0,0,-35], aL:[0,0,4] },
+  'Saluto a due mani': { aR:[0,0,-145], eR:[0,0,-25], aL:[0,0,145], eL:[0,0,25] },
+  'Braccio alzato': { h:[-12,-10,0], t:[0,-8,0], aR:[0,0,-170], aL:[20,0,18], eL:-60, lR:[0,0,-6], lL:[0,0,6] },
+  'Saluto militare': { aR:[-20,0,-95], eR:[0,0,128] , lR:[0,0,-1], lL:[0,0,1] },
+  'Indica avanti': { t:[0,12,0], aR:[-90,12,0], aL:[10,0,10] },
+  'Indica in alto': { h:[-25,-15,0], aR:[-150,0,-20], aL:[0,0,35], eL:[0,0,-75] },
+  'Indica di lato': { h:[0,-45,0], aR:[0,0,-92], aL:[0,0,8] },
+  'Pollice avanti': { aR:[-55,10,0], eR:-35, h:[0,0,-8], aL:[0,0,35], eL:[0,0,-75] },
+  'Alzata di spalle': { h:[0,0,12], aR:[-15,0,-35], eR:[-75,-45,0], aL:[-15,0,35], eL:[-75,45,0] },
+  'Facepalm': { h:20, t:8, aR:[-75,35,0], eR:[-105,0,0] },
+  'Inchino': { t:55, h:15, aR:[-50,30,0], eR:[-50,40,0], aL:35 },
+  'Applauso': { aR:[-65,28,0], eR:-35, aL:[-65,-28,0], eL:-35 },
+  'Silenzio': { h:[6,0,0], aR:[-60,38,0], eR:[-100,0,0] },
+  'Abbraccio': { t:8, aR:[-80,-30,0], eR:[-20,35,0], aL:[-80,30,0], eL:[-20,-35,0] },
+  'Offre qualcosa': { t:10, h:8, aR:[-60,15,0], eR:-30, aL:[-60,-15,0], eL:-30 },
+ },
+ 'Emozioni': {
+  'Vittoria': { h:-20, aR:[0,0,-150], eR:[0,0,-15], aL:[0,0,150], eL:[0,0,15], lR:[0,0,-15], lL:[0,0,15] },
+  'Esultanza': { t:-10, h:-25, aR:[-150,0,-30], eR:-45, aL:[-150,0,30], eL:-45, kR:70, lL:-35, kL:60, air:6 },
+  'Triste': { t:18, h:35, aR:[-10,0,3], aL:[-10,0,-3] },
+  'Disperato': { t:15, h:25, aR:[-115,30,0], eR:-110, aL:[-115,-30,0], eL:-110 },
+  'Spaventato': { t:-15, h:[-8,20,0], aR:[-90,-20,-20], eR:-80, aL:[-90,20,20], eL:-80, lR:25, kR:10, lL:-20, kL:35 },
+  'Arrabbiato': { t:18, h:-8, aR:[15,0,-25], eR:-55, aL:[15,0,25], eL:-55, lR:[0,0,-16], lL:[0,0,16] },
+  'Sorpreso': { t:-8, h:-10, aR:[-30,0,-70], eR:-70, aL:[-30,0,70], eL:-70 },
+  'Timido': { h:[18,-25,10], aR:[20,0,12], eR:[0,0,30], aL:[-20,-30,0], eL:[-30,-30,0], lR:[0,0,6], lL:[-8,0,-3] },
+  'Risata': { t:-20, h:-25, aR:[-30,35,0], eR:[-60,45,0], aL:[-30,-35,0], eL:[-60,-45,0] },
+  'Stanco': { t:35, h:20, aR:-40, aL:-40, lR:-20, kR:30, lL:-20, kL:30 },
+ },
+ 'Combattimento': {
+  'Guardia': { t:[8,20,0], h:[0,-18,0], aR:[-50,25,0], eR:-100, aL:[-70,-20,0], eL:-90, lR:[20,0,-12], kR:20, lL:[-30,0,12], kL:30 },
+  'Pugno': { t:[12,40,0], h:[0,-35,0], aR:[-90,-5,0], aL:[15,0,20], eL:-110, lR:35, kR:15, lL:-40, kL:40 },
+  'Calcio alto': { t:-20, h:12, aR:[-30,0,-60], aL:[-20,0,60], lR:-110, kR:10, lL:8 },
+  'Calcio laterale': { t:[0,0,28], h:[0,0,-20], aR:[0,0,-40], aL:[0,0,80], lR:[0,0,-95], lL:[0,0,5] },
+  'Fendente': { t:[-8,-30,0], h:[0,25,0], aR:[-160,0,-20], eR:-35, aL:[-40,0,25], lR:25, kR:15, lL:-35, kL:30 },
+  'Affondo': { t:25, h:-18, aR:-95, aL:[45,0,30], lR:45, kR:10, lL:-65, kL:65 },
+  'Parata': { t:8, aR:[-100,40,0], eR:[-60,30,0], aL:[-20,0,25], eL:-50, lR:[20,0,-12], lL:[-30,0,12], kL:35, kR:20 },
+  'Tiro con l’arco': { t:[0,-55,0], h:[0,52,0], aL:[-90,52,0], aR:[-88,-5,0], eR:[0,95,0], lR:[0,0,-15], lL:[0,0,15] },
+  'Lancio': { t:[-12,-35,0], h:[0,30,0], aR:[-175,0,-25], eR:-75, aL:-85, lR:30, kR:25, lL:-40, kL:25 },
+  'Eroe a terra': { t:30, h:-25, aR:[-45,15,0], eR:-10, aL:[45,0,35], lR:[-90,0,-8], kR:90, lL:5, kL:100 },
+  'Colpito': { rot:[-18,0,-8], h:[-30,15,0], aR:[-70,0,-65], aL:[-40,0,80], lR:-35, kR:30, lL:15, kL:20, air:2 },
+ },
+ 'Seduto e a terra': {
+  'Seduto': { lR:[-90,-8,0], lL:[-90,8,0], aR:-30, aL:-30, eR:-20, eL:-20 },
+  'Su una sedia': { lR:-90, kR:90, lL:-90, kL:90, aR:-30, eR:-45, aL:-30, eL:-45, air:0 },
+  'Appoggiato indietro': { t:-22, h:15, aR:[40,0,-15], aL:[40,0,15], lR:[-90,-10,0], lL:[-90,10,0] },
+  'Gambe incrociate': { lR:[-90,38,0], kR:[0,0,95], lL:[-90,-38,0], kL:[0,0,-95], aR:[-35,10,0], eR:-30, aL:[-35,-10,0], eL:-30 },
+  'Ginocchia al petto': { t:18, h:10, lR:-130, kR:125, lL:-130, kL:125, aR:[-75,18,0], eR:[-25,35,0], aL:[-75,-18,0], eL:[-25,-35,0] },
+  'In ginocchio': { kR:90, kL:90, aR:-10, aL:-10 },
+  'Un ginocchio a terra': { t:5, h:10, lR:-90, kR:90, kL:90, aR:[-35,10,0], eR:-30 },
+  'Preghiera': { kR:90, kL:90, h:22, aR:[-45,30,0], eR:-65, aL:[-45,-30,0], eL:-65 },
+  'Accovacciato': { t:25, h:-20, lR:[-105,-12,0], kR:130, lL:[-105,12,0], kL:130, aR:-60, eR:-30, aL:-60, eL:-30 },
+  'Sdraiato': { rot:[-90,0,0], z:14, aR:[0,0,-10], aL:[0,0,10] },
+  'Relax a terra': { rot:[-90,0,0], z:14, h:20, aR:[-165,0,-35], eR:[0,0,70], aL:[-165,0,35], eL:[0,0,-70], lR:-35, kR:75, lL:[0,0,8] },
+  'Sul fianco': { rot:[0,0,90], x:14, aL:[-20,0,160], eL:[0,0,40], aR:[0,0,-8], lR:-25, kR:35 },
+ },
+ 'Sport e danza': {
+  'Flessioni': { rot:[76,0,0], z:-13, h:-45, aR:[-76,0,-5], aL:[-76,0,5] },
+  'Squat': { t:20, h:-15, lR:[-80,0,-12], kR:90, lL:[-80,0,12], kL:90, aR:-90, aL:-90 },
+  'Spaccata': { lR:[0,0,-90], lL:[0,0,90], aR:[0,0,-110], aL:[0,0,110] },
+  'Verticale': { rot:[0,0,180], aR:[0,0,-168], aL:[0,0,168], lR:[0,0,-14], lL:[0,0,14], h:-20 },
+  'Equilibrio su una gamba': { aR:[0,0,-95], aL:[0,0,95], lR:-80, kR:100 },
+  'Arabesque': { t:35, h:-30, aR:-100, aL:[20,0,75], lL:65, lR:0 },
+  'Tiro a canestro': { h:-18, aR:[-155,0,-5], eR:-40, aL:[-130,-20,0], eL:-55, kR:30, lR:-15, kL:20, lL:-5, air:5 },
+  'Calcio al pallone': { t:8, h:15, aR:[35,0,-40], aL:[-55,0,45], lR:45, kR:85, lL:-8 },
+  'Dab': { h:[28,-30,0], aR:[-95,50,0], eR:[-90,20,0], aL:[0,0,118], lR:[0,0,-14], lL:[0,0,14] },
+  'Ballo disco': { t:[0,0,-8], h:[-10,25,0], aL:[0,0,145], aR:[15,0,-35], eR:[-20,0,60], lR:[0,0,-18], lL:[0,0,6] },
+  'Ballo onda': { h:[0,0,-12], aR:[0,0,-90], eR:[0,0,-70], aL:[0,0,90], eL:[0,0,-70], lR:[0,0,-12], kL:25, lL:-15 },
+  'Piroetta': { rot:[0,35,0], aR:[0,0,-165], eR:[0,0,40], aL:[0,0,165], eL:[0,0,-40], lR:[0,0,-45], kR:[40,0,0] },
+ },
+ 'Azioni': {
+  'Scava': { t:30, h:10, aR:-115, eR:-30, aL:-45, eL:-45, lR:15, lL:-30, kL:30 },
+  'Colpo di piccone': { t:-12, h:-5, aR:[-165,15,0], eR:-30, aL:[-155,-20,0], eL:-35, lR:20, lL:-25, kL:25 },
+  'Costruisce': { t:20, h:30, aR:-65, eR:-20, aL:-30, eL:-60, lR:-60, kR:90, kL:90 },
+  'Spinge': { t:35, h:-30, aR:-115, eR:-10, aL:-115, eL:-10, lR:25, kR:20, lL:-50, kL:55 },
+  'Solleva un peso': { h:-8, aR:[-175,0,-18], aL:[-175,0,18], lR:[-30,0,-20], kR:45, lL:[-30,0,20], kL:45 },
+  'Trasporta un blocco': { t:-6, aR:[-55,5,0], eR:-40, aL:[-55,-5,0], eL:-40, lR:-20, kR:10, lL:20, kL:15 },
+  'Selfie': { h:[-8,-12,-10], aR:[-105,-22,0], eR:-15, aL:[-20,0,45], eL:[-95,0,0] },
+  'Legge un libro': { h:28, aR:[-35,20,0], eR:-70, aL:[-35,-20,0], eL:-70 },
+  'Al computer': { t:10, h:8, lR:-90, kR:90, lL:-90, kL:90, aR:[-40,8,0], eR:-50, aL:[-40,-8,0], eL:-50 },
+  'Guarda lontano': { t:12, h:[-8,15,0], aR:[-90,0,-45], eR:[-40,100,0], aL:[15,0,10] },
+ },
 };
-for (const name in PRESETS) button($('presets'), name, () => { setPose(PRESETS[name]); commit(); });
+const box = new THREE.Box3(), meshBox = new THREE.Box3();
+// porta il punto più basso del corpo all'altezza "air" (0 = a terra)
+function ground(air = 0) {
+  character.updateMatrixWorld(true); box.makeEmpty();
+  for (const m of pickables) if (m.material === baseMat) {
+    m.geometry.computeBoundingBox();
+    box.union(meshBox.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld));
+  }
+  character.position.y = Math.round((character.position.y + air - box.min.y) * 100) / 100;
+  syncRoot();
+}
+function applyPreset(q) {
+  const parts = {};
+  for (const [k, id] of Object.entries(SHORT)) if (q[k] !== undefined) parts[id] = Array.isArray(q[k]) ? q[k] : [q[k], 0, 0];
+  setPose({ parts, root: { rotation: q.rot, position: [q.x || 0, 0, q.z || 0] } });
+  ground(q.air || 0); commit();
+}
+const ALL = Object.entries(LIBRARY).flatMap(([cat, list]) => Object.entries(list).map(([name, q]) => ({ cat, name, q })));
+for (const c of ['Tutte le categorie', ...Object.keys(LIBRARY)]) $('poseCat').add(new Option(c, c));
+function renderPresets() {
+  const text = $('poseSearch').value.trim().toLowerCase(), cat = $('poseCat').value;
+  const found = ALL.filter(p => (cat === 'Tutte le categorie' || p.cat === cat) && p.name.toLowerCase().includes(text));
+  $('presets').replaceChildren();
+  for (const p of found) button($('presets'), p.name, () => applyPreset(p.q)).title = p.cat;
+  if (!found.length) $('presets').textContent = 'Nessuna posa trovata.';
+  $('poseCount').textContent = `(${found.length})`;
+}
+$('poseSearch').oninput = $('poseCat').onchange = renderPresets;
+renderPresets();
+// specchia: scambia destra e sinistra e inverte le rotazioni Y e Z
+$('bMirror').onclick = () => {
+  const p = getPose(), flip = ([x, y, z]) => [x, -y || 0, -z || 0];
+  const swap = id => id.endsWith('R') ? id.slice(0, -1) + 'L' : id.endsWith('L') ? id.slice(0, -1) + 'R' : id;
+  setPose({
+    root: { position: [-p.root.position[0] || 0, p.root.position[1], p.root.position[2]], rotation: flip(p.root.rotation) },
+    parts: Object.fromEntries(Object.entries(p.parts).map(([id, r]) => [swap(id), flip(r)])),
+  });
+  commit();
+};
+$('bGround').onclick = () => { ground(); commit(); };
 
 const KEY = 'posaSkin.pose';
 let saved = [];
@@ -625,13 +790,162 @@ for (const name in LOOKS) button($('looks'), name, () => {
 });
 $('shadow').onchange = () => floor.visible = $('shadow').checked;
 $('grid').onchange = () => grid.visible = $('grid').checked;
+
+// Scenari originali disegnati al volo: funzionano anche senza rete
+function rng(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
+function gradient(g, w, h, colors) {
+  const f = g.createLinearGradient(0, 0, 0, h);
+  colors.forEach((c, i) => f.addColorStop(i / (colors.length - 1), c));
+  g.fillStyle = f; g.fillRect(0, 0, w, h);
+}
+const rect = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h)); };
+function terrain(g, w, h, r, s, base, amp, top, body) {
+  let level = 0;
+  for (let x = 0; x < w; x += s) {
+    if (r() < 0.35) level = Math.max(-amp, Math.min(amp, level + (r() < 0.5 ? -1 : 1)));
+    const y = h * base + level * s;
+    rect(g, body, x, y, s, h - y); rect(g, top, x, y, s, s * 0.45);
+    for (let yy = y + s; yy < h; yy += s) if (r() < 0.3) rect(g, '#00000018', x, yy, s, s);
+  }
+}
+function tiles(g, w, h, r, s, colors) {
+  for (let y = 0; y < h; y += s) for (let x = 0; x < w; x += s) rect(g, colors[Math.floor(r() * colors.length)], x, y, s, s);
+}
+function dots(g, w, h, r, n, color, size, maxY = 1) { for (let i = 0; i < n; i++) rect(g, color, r() * w, r() * h * maxY, size, size); }
+function clouds(g, w, h, r, s, color) {
+  for (let i = 0; i < 6; i++) {
+    const x = r() * w, y = r() * h * 0.3 + s;
+    rect(g, color, x, y, s * 5, s); rect(g, color, x + s, y - s * 0.8, s * 2.5, s);
+  }
+}
+function trees(g, w, h, r, s, n, base, leaf, pine) {
+  for (let i = 0; i < n; i++) {
+    const x = (i + r() * 0.7) * w / n, y = h * base, t = s * (3 + r() * 2);
+    rect(g, '#5a3b22', x, y - t, s, t + s * 3);
+    if (pine) for (let k = 0; k < 4; k++) rect(g, leaf, x - s * (k * 0.6 + 0.3), y - t - s * 3 + k * s, s * (k * 1.2 + 1.6), s);
+    else { rect(g, leaf, x - s * 1.5, y - t - s * 2, s * 4, s * 2.5); rect(g, leaf, x - s * 0.5, y - t - s * 3, s * 2, s); }
+  }
+}
+function glow(g, x, y, radius, color) {
+  const f = g.createRadialGradient(x, y, 0, x, y, radius);
+  f.addColorStop(0, color); f.addColorStop(1, color.slice(0, 7) + '00');
+  g.fillStyle = f; g.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+const SCENES = {
+  'Prato di giorno': (g, w, h, r, s) => { gradient(g, w, h, ['#5aa7f0', '#bfe3ff']); rect(g, '#fff6a8', w * 0.8, h * 0.1, s * 3, s * 3); clouds(g, w, h, r, s, '#ffffffd0'); terrain(g, w, h, r, s * 2, 0.68, 2, '#6fbf4a', '#4f9a38'); terrain(g, w, h, r, s, 0.82, 1, '#62b341', '#7a5334'); },
+  'Tramonto': (g, w, h, r, s) => { gradient(g, w, h, ['#3b2c6b', '#d9577a', '#ffb257']); rect(g, '#ffe08a', w * 0.7, h * 0.48, s * 4, s * 4); clouds(g, w, h, r, s, '#ffb7a080'); terrain(g, w, h, r, s * 2, 0.68, 2, '#5a2f55', '#45234a'); terrain(g, w, h, r, s, 0.82, 1, '#321a38', '#24122a'); },
+  'Notte stellata': (g, w, h, r, s) => { gradient(g, w, h, ['#050818', '#1c2a52']); dots(g, w, h, r, 220, '#ffffffcc', s * 0.12, 0.7); glow(g, w * 0.2, h * 0.17, s * 8, '#c8d8ff50'); rect(g, '#e6edff', w * 0.2 - s * 1.5, h * 0.17 - s * 1.5, s * 3, s * 3); terrain(g, w, h, r, s * 2, 0.7, 2, '#1d3a35', '#122724'); terrain(g, w, h, r, s, 0.83, 1, '#142b24', '#0c1815'); },
+  'Bosco': (g, w, h, r, s) => { gradient(g, w, h, ['#9fd0e8', '#d8efd8']); trees(g, w, h, r, s * 1.4, 14, 0.66, '#3f7d44'); trees(g, w, h, r, s * 2, 7, 0.78, '#2c6134'); terrain(g, w, h, r, s, 0.8, 1, '#4d8f35', '#5e4128'); },
+  'Montagne innevate': (g, w, h, r, s) => { gradient(g, w, h, ['#8fb6de', '#e4f0fa']); terrain(g, w, h, r, s * 1.5, 0.45, 6, '#ffffff', '#8c9db5'); trees(g, w, h, r, s, 12, 0.76, '#2e5a55', true); terrain(g, w, h, r, s, 0.78, 1, '#ffffff', '#cfdced'); dots(g, w, h, r, 180, '#ffffffd0', s * 0.18); },
+  'Deserto': (g, w, h, r, s) => { gradient(g, w, h, ['#6fb4ee', '#fbe6b5']); rect(g, '#fff3b0', w * 0.15, h * 0.12, s * 3, s * 3); terrain(g, w, h, r, s * 2, 0.7, 1, '#e8cf8a', '#d6b86f'); for (let i = 0; i < 5; i++) { const x = r() * w, y = h * 0.7; rect(g, '#3f8a45', x, y - s * 5, s, s * 7); rect(g, '#3f8a45', x - s * 1.5, y - s * 3, s * 4, s * 0.8); rect(g, '#3f8a45', x - s * 1.5, y - s * 4.5, s * 0.8, s * 2); } terrain(g, w, h, r, s, 0.84, 1, '#f0d995', '#cfae64'); },
+  'Oceano': (g, w, h, r, s) => { gradient(g, w, h, ['#4c9be8', '#c4e8ff']); clouds(g, w, h, r, s, '#fff'); rect(g, '#2468b0', 0, h * 0.6, w, h * 0.4); for (let i = 0; i < 130; i++) rect(g, '#7fc0f080', r() * w, h * (0.61 + r() * 0.22), s * (1 + r() * 2), s * 0.2); terrain(g, w, h, r, s, 0.85, 1, '#ead99a', '#c9b270'); },
+  'Sott’acqua': (g, w, h, r, s) => { gradient(g, w, h, ['#2f9fc4', '#06233f']); for (let i = 0; i < 6; i++) { g.fillStyle = '#bff4ff12'; const x = r() * w; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + s * 3, 0); g.lineTo(x + s * 9, h); g.lineTo(x + s * 3, h); g.fill(); } dots(g, w, h, r, 90, '#d8fbff70', s * 0.3); for (let i = 0; i < 22; i++) rect(g, '#2e8b57', r() * w, h * (0.68 + r() * 0.1), s * 0.6, h * 0.25); terrain(g, w, h, r, s, 0.84, 1, '#8a8468', '#5d5848'); },
+  'Grotta': (g, w, h, r, s) => { tiles(g, w, h, r, s * 2, ['#4a4a50', '#424248', '#525258', '#3b3b40']); for (let i = 0; i < 26; i++) { const x = r() * w, y = r() * h, c = ['#58e0e0', '#f0c24a', '#e0524a', '#4ad070'][i % 4]; for (let k = 0; k < 4; k++) rect(g, c, x + r() * s * 1.5, y + r() * s * 1.5, s * 0.45, s * 0.45); } rect(g, '#0007', 0, 0, w, h); for (const x of [0.15, 0.85]) { glow(g, w * x, h * 0.38, s * 11, '#ffa53570'); rect(g, '#6a4524', w * x - s * 0.25, h * 0.4, s * 0.5, s * 2); rect(g, '#ffd45a', w * x - s * 0.35, h * 0.4 - s * 0.7, s * 0.7, s * 0.7); } },
+  'Caverna di lava': (g, w, h, r, s) => { tiles(g, w, h, r, s * 1.5, ['#5c1f1f', '#6b2626', '#4a1717', '#752d28']); gradient(g, w, h, ['#12000090', '#40000020', '#ff6a0060']); terrain(g, w, h, r, s * 2, 0.74, 2, '#3a1111', '#2a0b0b'); rect(g, '#ff7a14', 0, h * 0.87, w, h * 0.13); g.save(); g.translate(0, h * 0.87); dots(g, w, h * 0.13, r, 90, '#ffd23f', s * 0.7); g.restore(); glow(g, w / 2, h, w * 0.5, '#ff8a0070'); },
+  'Isole nel vuoto': (g, w, h, r, s) => { gradient(g, w, h, ['#08020f', '#24103a']); dots(g, w, h, r, 260, '#c79bff80', s * 0.14); for (const [x, y, n] of [[0.15, 0.3, 6], [0.82, 0.22, 4], [0.5, 0.8, 18]]) for (let k = 0; k < 4; k++) { const wd = s * (n * 1.6 - k * n * 0.35); rect(g, k ? '#b9b778' : '#e4e2a6', w * x - wd / 2, h * y + k * s, wd, s); } },
+  'Muro di mattoni': (g, w, h, r, s) => { rect(g, '#b9aaa0', 0, 0, w, h); for (let y = 0, row = 0; y < h; y += s * 1.5, row++) for (let x = -(row % 2) * s * 1.5; x < w; x += s * 3) rect(g, ['#9a4a3a', '#a65240', '#8d4234'][Math.floor(r() * 3)], x, y, s * 2.85, s * 1.35); rect(g, '#0003', 0, 0, w, h); },
+  'Pareti di legno': (g, w, h, r, s) => { for (let y = 0; y < h; y += s * 2.5) { rect(g, ['#a97c4b', '#9c7043', '#b28553'][Math.floor(r() * 3)], 0, y, w, s * 2.5); rect(g, '#5c3f24', 0, y, w, s * 0.18); for (let x = r() * w * 0.3; x < w; x += w * 0.3) rect(g, '#5c3f24', x, y, s * 0.18, s * 2.5); } rect(g, '#6b4b2d', 0, h * 0.82, w, h * 0.18); },
+  'Studio chiaro': (g, w, h) => { gradient(g, w, h, ['#ffffff', '#cfd4de']); glow(g, w / 2, h * 0.45, h * 0.7, '#ffffff'); },
+  'Studio scuro': (g, w, h) => { rect(g, '#0b0c10', 0, 0, w, h); glow(g, w / 2, h * 0.45, h * 0.75, '#4a5270'); },
+  'Raggi': (g, w, h) => { rect(g, '#f2a900', 0, 0, w, h); g.fillStyle = '#ffc92e'; const R = Math.hypot(w, h); for (let i = 0; i < 24; i += 2) { g.beginPath(); g.moveTo(w / 2, h / 2); for (const k of [i, i + 1]) g.lineTo(w / 2 + R * Math.cos(k * Math.PI / 12), h / 2 + R * Math.sin(k * Math.PI / 12)); g.fill(); } glow(g, w / 2, h / 2, h * 0.6, '#fff3b0c0'); },
+  'Neon': (g, w, h, r, s) => { gradient(g, w, h, ['#0a0420', '#2a0a4a']); glow(g, w / 2, h * 0.65, h * 0.55, '#ff2fb070'); g.strokeStyle = '#32e6ff'; g.lineWidth = s * 0.1; g.beginPath(); for (let i = -12; i <= 12; i++) { g.moveTo(w / 2 + i * s, h * 0.65); g.lineTo(w / 2 + i * s * 7, h); } for (let k = 0; k < 8; k++) { const y = h * (0.65 + 0.35 * (k / 7) ** 2); g.moveTo(0, y); g.lineTo(w, y); } g.stroke(); },
+};
+let sceneName = 'Prato di giorno';
+let images = [], current = null; // immagini caricate: {id, name, blob, img}
+const view2d = { zoom: 100, x: 0, y: 0, blur: 0 };
+
+// Disegna lo sfondo scelto: usata sia a schermo sia nel PNG
+function paintBackground(g, w, h) {
+  const mode = $('bgMode').value;
+  g.clearRect(0, 0, w, h); g.save();
+  if (mode === 'solid') rect(g, $('bgColor').value, 0, 0, w, h);
+  else if (mode === 'gradient') gradient(g, w, h, [$('grad1').value, $('grad2').value]);
+  else if (mode === 'scene') SCENES[sceneName](g, w, h, rng(7919), h / 30);
+  else if (mode === 'image' && current) {
+    const i = current.img, k = Math.max(w / i.width, h / i.height) * view2d.zoom / 100;
+    const blur = view2d.blur * h / 1080, m = blur * 2;
+    const dw = i.width * k + m * 2, dh = i.height * k + m * 2;
+    if (blur) g.filter = `blur(${blur}px)`;
+    g.drawImage(i, (w - dw) * (0.5 + view2d.x / 200), (h - dh) * (0.5 + view2d.y / 200), dw, dh);
+  }
+  g.restore();
+}
+function drawBackdrop() {
+  const c = $('bg'), f = $('frame').style, k = Math.min(devicePixelRatio, 2);
+  Object.assign(c.style, { width: f.width, height: f.height, left: f.left, top: f.top });
+  c.width = Math.max(1, Math.round(parseFloat(f.width) * k || 1));
+  c.height = Math.max(1, Math.round(parseFloat(f.height) * k || 1));
+  paintBackground(c.getContext('2d'), c.width, c.height);
+}
 function updateBackground() {
   const mode = $('bgMode').value;
   view.classList.toggle('checker', mode === 'checker');
-  scene.background = mode === 'solid' ? new THREE.Color($('bgColor').value) : null;
-  $('bgColor').hidden = mode !== 'solid';
+  $('bgColor').hidden = mode !== 'solid'; $('gradBox').hidden = mode !== 'gradient';
+  $('scenes').hidden = mode !== 'scene';
+  for (const id of ['bImage', 'images', 'imageSliders']) $(id).hidden = mode !== 'image';
+  for (const b of $('scenes').children) b.classList.toggle('on', b.textContent === sceneName);
+  drawBackdrop();
 }
-$('bgMode').onchange = updateBackground; $('bgColor').oninput = updateBackground;
+for (const name in SCENES) button($('scenes'), name, () => { sceneName = name; updateBackground(); });
+$('bgMode').onchange = updateBackground;
+$('bgColor').oninput = $('grad1').oninput = $('grad2').oninput = drawBackdrop;
+const imageSet = [['zoom', 'Zoom %', 100, 300, 100], ['x', 'Orizzont.', -100, 100, 0], ['y', 'Verticale', -100, 100, 0], ['blur', 'Sfocatura', 0, 30, 0]]
+  .map(([k, label, min, max, v]) => slider($('imageSliders'), label, min, max, 1, v, n => { view2d[k] = n; drawBackdrop(); }));
+
+// Le immagini restano salvate nel browser (IndexedDB)
+function database(mode, action) {
+  return new Promise((ok, ko) => {
+    const open = indexedDB.open('posaSkin', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('bg', { keyPath: 'id' });
+    open.onerror = () => ko(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('bg', mode), req = action(tx.objectStore('bg'));
+      tx.oncomplete = () => { db.close(); ok(req.result); };
+      tx.onerror = tx.onabort = () => { db.close(); ko(tx.error); };
+    };
+  });
+}
+async function readImage(blob) {
+  const url = URL.createObjectURL(blob);
+  try { return await loadImage(url); } finally { URL.revokeObjectURL(url); }
+}
+function renderImages() {
+  $('images').replaceChildren(...images.map(item => {
+    const row = document.createElement('div'); row.className = 'row';
+    const b = button(row, item.name, () => { current = item; renderImages(); drawBackdrop(); });
+    b.className = 'name' + (item === current ? ' on' : '');
+    button(row, '✕', async () => {
+      images = images.filter(i => i !== item);
+      if (current === item) current = images[0] || null;
+      renderImages(); drawBackdrop();
+      try { await database('readwrite', s => s.delete(item.id)); } catch (e) { console.warn(e); }
+    }).title = 'Elimina';
+    return row;
+  }));
+}
+$('bImage').onclick = () => $('fImage').click();
+$('fImage').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  for (const file of files) {
+    try {
+      const item = { id: Date.now() + Math.random(), name: file.name, img: await readImage(file) };
+      images.push(item); current = item;
+      Object.assign(view2d, { zoom: 100, x: 0, y: 0, blur: 0 });
+      imageSet.forEach((set, i) => set(i ? 0 : 100));
+      renderImages(); drawBackdrop();
+      try { await database('readwrite', s => s.put({ id: item.id, name: item.name, blob: file })); }
+      catch { say('Immagine usabile, ma il browser non permette di salvarla per la prossima volta.'); }
+    } catch { say(`"${file.name}" non è un'immagine leggibile.`); }
+  }
+};
+(async () => {
+  try {
+    for (const row of await database('readonly', s => s.getAll())) {
+      try { images.push({ id: row.id, name: row.name, img: await readImage(row.blob) }); } catch (e) { console.warn(e); }
+    }
+    current ||= images[0] || null; renderImages(); drawBackdrop();
+  } catch (e) { console.warn(e); }
+})();
 
 /* ───────── 9. Inquadratura ed esportazione ───────── */
 let frameScale = 1; // altezza riquadro / altezza viewport
@@ -648,6 +962,7 @@ function resize() {
   const fh = Math.min(H * 0.96, W * 0.96 / ratio), fw = fh * ratio;
   Object.assign($('frame').style, { width: fw + 'px', height: fh + 'px', left: (W - fw) / 2 + 'px', top: (H - fh) / 2 + 'px' });
   frameScale = fh / H;
+  drawBackdrop();
   const [w, h] = exportSize(); $('sizeInfo').textContent = `${w} × ${h} px: viene esportato il contenuto del riquadro tratteggiato.`;
 }
 new ResizeObserver(resize).observe(view);
@@ -667,7 +982,11 @@ $('bPng').onclick = async () => {
     camera.fov = 2 * Math.atan(Math.tan(fov * DEG / 2) * frameScale) / DEG;
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);
-    const blob = await new Promise(ok => renderer.domElement.toBlob(ok, 'image/png'));
+    // sfondo sotto, personaggio sopra
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    const g = out.getContext('2d');
+    paintBackground(g, w, h); g.drawImage(renderer.domElement, 0, 0);
+    const blob = await new Promise(ok => out.toBlob(ok, 'image/png'));
     if (!blob) throw new Error('Esportazione non riuscita: prova una risoluzione minore.');
     download(blob, `posa-${w}x${h}.png`); say('PNG scaricato.');
   } catch (e) { say(e.message); }
