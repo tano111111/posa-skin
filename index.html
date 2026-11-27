@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Posa Skin 3D</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#272b35;--text:#e7e9ee;--muted:#8b92a3;--accent:#5b8cff}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,sans-serif}
+#app{display:grid;grid-template-columns:1fr 292px;height:100%}
+#view{position:relative;min-width:0;overflow:hidden;background:var(--bg)}
+#view.checker{background:repeating-conic-gradient(#2a2d35 0 25%,#1d2027 0 50%) 0 0/24px 24px}
+#view canvas{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#frame{position:absolute;border:1px dashed #ffffff45;box-shadow:0 0 0 4000px #0006;pointer-events:none}
+.float{position:absolute;z-index:2;background:#171a21e8;border:1px solid var(--line);border-radius:10px;padding:6px}
+#toolbar{top:10px;left:50%;transform:translateX(-50%);display:flex;gap:4px;white-space:nowrap}
+#parts{left:10px;top:60px;width:146px;display:flex;flex-direction:column;gap:3px;max-height:calc(100% - 70px);overflow:auto}
+#parts button{text-align:left}
+#parts button.sub{margin-left:14px;color:var(--muted)}
+#msg{left:50%;bottom:12px;transform:translateX(-50%);max-width:80%;display:none}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto}
+details{border-bottom:1px solid var(--line);padding:0 14px}
+summary{cursor:pointer;padding:11px 0;font-weight:600}
+details>div{padding-bottom:13px;display:flex;flex-direction:column;gap:8px}
+button,select,input[type=text],input[type=number]{background:#222733;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 9px;font:inherit}
+button{cursor:pointer}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+button.on,#parts button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:9px}
+.row{display:flex;gap:6px;align-items:center}
+.row>*{flex:1;min-width:0}
+.row>button.fit,#saved .row>button:not(.name){flex:0 0 auto}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.sl{display:grid;grid-template-columns:62px 1fr 58px;gap:7px;align-items:center}
+.sl span{color:var(--muted)}
+.sl input[type=number]{padding:3px 5px;width:100%}
+input[type=range]{accent-color:var(--accent);width:100%;min-width:0}
+input[type=color]{width:100%;height:30px;background:none;border:0}
+input[type=checkbox]{accent-color:var(--accent)}
+label.chk{display:flex;gap:7px;align-items:center}
+small{color:var(--muted)}
+#saved .row button.name{flex:1;text-align:left}
+body.preview #app,body.noside #app{grid-template-columns:1fr;grid-template-rows:100%}
+body.noside aside{display:none}
+body.preview aside,body.preview #parts,body.preview #toolbar>:not(#bPreview){display:none}
+@media(max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:62% 38%}aside{border-left:0;border-top:1px solid var(--line)}body.preview #app{grid-template-rows:100%}#toolbar{left:8px;right:8px;transform:none;overflow:auto}#parts{width:122px}}
+</style>
+</head>
+<body>
+<div id="app">
+ <main id="view">
+  <div id="frame"></div>
+  <nav id="toolbar" class="float">
+   <button id="bUndo" title="Ctrl+Z">↶ Annulla</button>
+   <button id="bRedo" title="Ctrl+Y">↷ Ripeti</button>
+   <button id="bPreview" title="P">Anteprima</button>
+   <button id="bControls" class="on" title="C">Controlli 3D</button>
+   <button id="bSave">Salva posa</button>
+   <button id="bSide" title="Nascondi o mostra il pannello a destra">Pannello ⇥</button>
+  </nav>
+  <nav id="parts" class="float"></nav>
+  <div id="msg" class="float" role="status"></div>
+ </main>
+ <aside>
+  <details open><summary>Articolazione: <span id="selName"></span></summary><div>
+   <div id="rotSliders"></div>
+   <div class="row"><button id="bResetPart">Reset parte</button><button id="bResetPose">Reset posa</button></div>
+   <small>Clicca il modello per scegliere una parte. Clicca di nuovo su avambraccio o stinco per piegare gomito o ginocchio.</small>
+  </div></details>
+  <details open><summary>Pose</summary><div>
+   <div id="presets" class="grid"></div>
+   <input type="text" id="poseName" placeholder="Nome della posa" maxlength="40">
+   <div id="saved"></div>
+   <div class="row"><button id="bExportPose">Esporta JSON</button><button id="bImportPose">Importa JSON</button></div>
+   <input type="file" id="fPose" accept=".json,application/json" hidden>
+  </div></details>
+  <details open><summary>Personaggio</summary><div>
+   <button id="bSkin">Carica skin .png</button>
+   <input type="file" id="fSkin" accept="image/png" hidden>
+   <div class="row"><input type="text" id="nick" placeholder="Nickname Java" maxlength="16"><button id="bNick" class="fit">Cerca</button></div>
+   <div class="row"><button id="mClassic">Steve (4px)</button><button id="mSlim">Alex (3px)</button></div>
+   <label class="chk"><input type="checkbox" id="layers" checked> Secondo layer della skin</label>
+   <div id="layerList" class="grid"></div>
+  </div></details>
+  <details><summary>Personaggio intero</summary><div id="rootSliders"></div></details>
+  <details><summary>Camera</summary><div>
+   <div id="cams" class="grid"></div>
+   <div id="fovSlider"></div>
+   <small>Trascina: orbita · tasto destro: sposta · rotella: zoom</small>
+  </div></details>
+  <details><summary>Luci</summary><div>
+   <div id="looks" class="grid"></div>
+   <div id="lightSliders"></div>
+   <label class="row"><span>Colore luce</span><input type="color" id="lightColor" value="#ffffff"></label>
+   <label class="chk"><input type="checkbox" id="shadow" checked> Ombra a terra</label>
+  </div></details>
+  <details><summary>Sfondo</summary><div>
+   <select id="bgMode"><option value="checker">Scacchiera (PNG trasparente)</option><option value="transparent">Trasparente</option><option value="solid">Tinta unita</option></select>
+   <input type="color" id="bgColor" value="#5a7fb8">
+   <label class="chk"><input type="checkbox" id="grid" checked> Griglia pavimento</label>
+  </div></details>
+  <details open><summary>Esporta PNG</summary><div>
+   <div class="row">
+    <select id="res" aria-label="Risoluzione"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="2160">4K</option></select>
+    <select id="ratio" aria-label="Formato"><option value="1.7777777778">16:9</option><option value="1">1:1</option><option value="0.5625">9:16</option></select>
+   </div>
+   <button id="bPng" class="primary">Scarica PNG</button>
+   <small id="sizeInfo"></small>
+  </div></details>
+ </aside>
+</div>
+
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+const $ = id => document.getElementById(id);
+function say(text, keep) {
+  const m = $('msg'); m.textContent = text; m.style.display = 'block';
+  clearTimeout(say.t); if (!keep) say.t = setTimeout(() => m.style.display = 'none', 4500);
+}
+
+let THREE, OrbitControls, TransformControls;
+try {
+  THREE = await import('three');
+  ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+  ({ TransformControls } = await import('three/addons/controls/TransformControls.js'));
+} catch (e) {
+  say('Impossibile caricare Three.js. Controlla la connessione, oppure usa la modalità offline descritta nel README.', true);
+  throw e;
+}
+
+/* ───────── 1. Definizione del modello (unità = pixel della skin) ───────── */
+const JOINTS = [
+  ['head', 'Testa'], ['torso', 'Busto'],
+  ['armR', 'Braccio destro'], ['elbowR', 'Gomito destro', true],
+  ['armL', 'Braccio sinistro'], ['elbowL', 'Gomito sinistro', true],
+  ['legR', 'Gamba destra'], ['kneeR', 'Ginocchio destro', true],
+  ['legL', 'Gamba sinistra'], ['kneeL', 'Ginocchio sinistro', true],
+];
+const CHILD = { armR: 'elbowR', armL: 'elbowL', legR: 'kneeR', legL: 'kneeL' };
+const LAYERS = { head: 'Cappello', torso: 'Giacca', armR: 'Manica dx', armL: 'Manica sx', legR: 'Pantalone dx', legL: 'Pantalone sx' };
+// [u, v] del layer base e dell'overlay nell'atlante 64x64
+const UV = {
+  head: [[0, 0], [32, 0]], torso: [[16, 16], [16, 32]],
+  armR: [[40, 16], [40, 32]], armL: [[32, 48], [48, 48]],
+  legR: [[0, 16], [0, 32]], legL: [[16, 48], [0, 48]],
+};
+
+/* ───────── 2. Scena ───────── */
+const view = $('view');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+} catch (e) { say('WebGL non è disponibile in questo browser.', true); throw e; }
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+view.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.5, 2000);
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true; orbit.minDistance = 8; orbit.maxDistance = 400;
+
+const ambient = new THREE.AmbientLight(0xffffff, 1);
+const sun = new THREE.DirectionalLight(0xffffff, 1);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005;
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 55, bottom: -45, near: 1, far: 250 });
+sun.target.position.set(0, 14, 0);
+scene.add(ambient, sun, sun.target);
+
+const grid = new THREE.GridHelper(96, 24, 0x4a5266, 0x2a303c);
+grid.position.y = -0.02;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: 0.3 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -0.04; floor.receiveShadow = true;
+scene.add(grid, floor);
+
+/* ───────── 3. Skin ───────── */
+const skinCanvas = document.createElement('canvas');
+skinCanvas.width = skinCanvas.height = 64;
+const skinCtx = skinCanvas.getContext('2d', { willReadFrequently: true });
+const texture = new THREE.CanvasTexture(skinCanvas);
+texture.magFilter = texture.minFilter = THREE.NearestFilter;
+texture.generateMipmaps = false;
+texture.colorSpace = THREE.SRGBColorSpace;
+const baseMat = new THREE.MeshLambertMaterial({ map: texture });
+const overMat = new THREE.MeshLambertMaterial({ map: texture, alphaTest: 0.5, side: THREE.DoubleSide });
+
+// Rettangoli delle 6 facce, nell'ordine di BoxGeometry: +x, -x, +y, -y, +z, -z
+function faceRects(u, v, w, h, d) {
+  return [[u + d + w, v + d, d, h], [u, v + d, d, h], [u + d, v, w, d],
+          [u + d + w, v, w, d], [u + d, v + d, w, h], [u + 2 * d + w, v + d, w, h]];
+}
+
+// Skin predefinite disegnate al volo (funzionano senza rete)
+function defaultSkin(slim) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const col = slim
+    ? { skin: '#e9b995', hair: '#c46a2b', shirt: '#5f9c5a', pants: '#6b5444', shoe: '#4a4a4a', eye: '#2f7a45' }
+    : { skin: '#b98262', hair: '#3b2819', shirt: '#2aa7a7', pants: '#39458f', shoe: '#555b66', eye: '#3d4fa8' };
+  const box = (part, w, h, d, color) => { g.fillStyle = color; faceRects(...UV[part][0], w, h, d).forEach(r => g.fillRect(...r)); };
+  const px = (color, x, y, w = 1, h = 1) => { g.fillStyle = color; g.fillRect(x, y, w, h); };
+  const aw = slim ? 3 : 4;
+  box('head', 8, 8, 8, col.skin); box('torso', 8, 12, 4, col.shirt);
+  for (const a of ['armR', 'armL']) {
+    box(a, aw, 12, 4, col.skin);
+    const [u, v] = UV[a][0]; px(col.shirt, u, v + 4, 2 * aw + 8, 4); px(col.shirt, u + 4, v, aw, 4);
+  }
+  for (const l of ['legR', 'legL']) {
+    box(l, 4, 12, 4, col.pants);
+    const [u, v] = UV[l][0]; px(col.shoe, u, v + 14, 16, 2); px(col.shoe, u + 8, v, 4, 4);
+  }
+  px(col.hair, 8, 0, 8, 8); px(col.hair, 0, 8, 32, 2); px(col.hair, 24, 10, 8, 5);
+  px('#fff', 9, 12, 2); px(col.eye, 10, 12); px('#fff', 13, 12, 2); px(col.eye, 13, 12);
+  px('#7a4a3a', 11, 14, 2);
+  return c;
+}
+
+// Converte il vecchio formato 64x32 copiando specchiati braccio e gamba
+function convertLegacy(g) {
+  const hat = g.getImageData(32, 0, 32, 16);
+  if (hat.data.every((v, i) => i % 4 !== 3 || v === 255)) g.clearRect(32, 0, 32, 16);
+  for (const [src, dst] of [['legR', 'legL'], ['armR', 'armL']]) {
+    const a = faceRects(...UV[src][0], 4, 12, 4), b = faceRects(...UV[dst][0], 4, 12, 4);
+    [1, 0, 2, 3, 4, 5].forEach((from, to) => {
+      const [x, y, w, h] = a[from], [dx, dy] = b[to];
+      g.save(); g.translate(dx + w, dy); g.scale(-1, 1);
+      g.drawImage(skinCanvas, x, y, w, h, 0, 0, w, h); g.restore();
+    });
+  }
+}
+
+let slim = false, usingDefault = true;
+function applySkin(img, forceSlim) {
+  const w = img.width, h = img.height;
+  if (w !== 64 || (h !== 64 && h !== 32)) throw new Error(`Skin ${w}×${h} non supportata: serve un PNG 64×64 (o 64×32).`);
+  skinCtx.clearRect(0, 0, 64, 64); skinCtx.imageSmoothingEnabled = false;
+  skinCtx.drawImage(img, 0, 0);
+  if (h === 32) convertLegacy(skinCtx);
+  // modello slim: le colonne in più del braccio largo sono trasparenti
+  const isSlim = forceSlim ?? (h === 64 && skinCtx.getImageData(54, 20, 1, 1).data[3] === 0);
+  // il layer base è sempre opaco, come nel gioco
+  for (const part in UV) {
+    const [pw, ph, pd] = part === 'head' ? [8, 8, 8] : part === 'torso' ? [8, 12, 4] : [part.startsWith('arm') && isSlim ? 3 : 4, 12, 4];
+    for (const [x, y, rw, rh] of faceRects(...UV[part][0], pw, ph, pd)) {
+      const d = skinCtx.getImageData(x, y, rw, rh);
+      for (let i = 3; i < d.data.length; i += 4) d.data[i] = 255;
+      skinCtx.putImageData(d, x, y);
+    }
+  }
+  texture.needsUpdate = true;
+  buildModel(isSlim);
+}
+
+/* ───────── 4. Costruzione del personaggio ───────── */
+// segment: {from, len} in righe di texture per dividere un arto; joint: 'bottom' o 'top'
+function skinBox(part, layer, w, h, d, segment) {
+  const [u, v] = UV[part][layer];
+  const from = segment ? segment.from : 0, len = segment ? segment.len : h;
+  const g = layer ? (part === 'head' ? 0.5 : 0.25) : 0;
+  const gTop = segment?.joint === 'top' ? 0 : g, gBot = segment?.joint === 'bottom' ? 0 : g;
+  const geo = new THREE.BoxGeometry(w + 2 * g, len + gTop + gBot, d + 2 * g);
+  geo.translate(0, (gTop - gBot) / 2, 0);
+  const rects = faceRects(u, v, w, h, d);
+  const uv = geo.attributes.uv;
+  rects.forEach((r, face) => {
+    let [x, y, rw, rh] = r;
+    if (face !== 2 && face !== 3) { y += from; rh = len; }
+    // la faccia interna di una giuntura usa un solo pixel del fianco
+    if ((segment?.joint === 'bottom' && face === 3) || (segment?.joint === 'top' && face === 2)) {
+      [x, y] = [rects[4][0] + 1, rects[4][1] + (face === 3 ? from + len - 1 : from)]; rw = rh = 1;
+    }
+    const e = 0.01; // evita sbavature fra pixel vicini
+    const l = (x + e) / 64, rr = (x + rw - e) / 64, t = 1 - (y + e) / 64, b = 1 - (y + rh - e) / 64;
+    [[l, t], [rr, t], [l, b], [rr, b]].forEach(([a, c], i) => uv.setXY(face * 4 + i, a, c));
+  });
+  if (layer && segment) { // niente "tappi" dell'overlay dentro gomiti e ginocchia
+    const skip = segment.joint === 'bottom' ? 3 : 2;
+    geo.setIndex(Array.from(geo.index.array).filter((_, i) => Math.floor(i / 6) !== skip));
+  }
+  return geo;
+}
+
+const character = new THREE.Group();
+scene.add(character);
+let joints = {}, sockets = {}, pickables = [], overlays = {}, outlines = {};
+const accessories = []; // { socket, object }
+
+function addPiece(joint, layerKey, part, size, offset, segment, selectId) {
+  for (const layer of [0, 1]) {
+    const mesh = new THREE.Mesh(skinBox(part, layer, ...size, segment), layer ? overMat : baseMat);
+    mesh.position.set(...offset); mesh.castShadow = true; mesh.userData.joint = selectId;
+    joint.add(mesh); pickables.push(mesh);
+    if (layer) (overlays[layerKey] ||= []).push(mesh);
+    else {
+      const line = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color: 0x5b8cff, depthTest: false }));
+      line.scale.setScalar(1.09); line.visible = false; mesh.add(line);
+      (outlines[selectId] ||= []).push(line);
+    }
+  }
+}
+
+function group(parent, x, y, z) {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.order = 'ZYX'; parent.add(g); return g;
+}
+
+function buildModel(isSlim) {
+  const pose = joints.head ? getPose() : null;
+  gizmo.detach();
+  character.traverse(o => { if (o.userData.joint || o.isLineSegments) { o.geometry.dispose(); if (o.isLineSegments) o.material.dispose(); } });
+  character.clear();
+  joints = {}; sockets = {}; pickables = []; overlays = {}; outlines = {}; slim = isSlim;
+
+  // busto: cardine al centro; testa e braccia lo seguono
+  joints.torso = group(character, 0, 18, 0);
+  addPiece(joints.torso, 'torso', 'torso', [8, 12, 4], [0, 0, 0], null, 'torso');
+  joints.head = group(joints.torso, 0, 6, 0); // collo
+  addPiece(joints.head, 'head', 'head', [8, 8, 8], [0, 4, 0], null, 'head');
+
+  const aw = isSlim ? 3 : 4;
+  for (const [s, sign] of [['R', -1], ['L', 1]]) {
+    const arm = 'arm' + s, elbow = 'elbow' + s, ox = sign * (aw / 2 - 1);
+    joints[arm] = group(joints.torso, sign * 5, 4, 0); // spalla
+    addPiece(joints[arm], arm, arm, [aw, 12, 4], [ox, -1, 0], { from: 0, len: 6, joint: 'bottom' }, arm);
+    joints[elbow] = group(joints[arm], ox, -4, 0);
+    addPiece(joints[elbow], arm, arm, [aw, 12, 4], [0, -3, 0], { from: 6, len: 6, joint: 'top' }, elbow);
+    sockets['hand' + s] = group(joints[elbow], 0, -5, 0);
+
+    const leg = 'leg' + s, knee = 'knee' + s;
+    joints[leg] = group(character, sign * 2, 12, 0); // anca
+    addPiece(joints[leg], leg, leg, [4, 12, 4], [0, -3, 0], { from: 0, len: 6, joint: 'bottom' }, leg);
+    joints[knee] = group(joints[leg], 0, -6, 0);
+    addPiece(joints[knee], leg, leg, [4, 12, 4], [0, -3, 0], { from: 6, len: 6, joint: 'top' }, knee);
+  }
+  sockets.head = group(joints.head, 0, 8, 0);
+  sockets.back = group(joints.torso, 0, 0, -2);
+  for (const a of accessories) sockets[a.socket].add(a.object);
+
+  if (pose) setPose(pose);
+  updateLayers(); select(selected);
+  $('mClassic').classList.toggle('on', !slim); $('mSlim').classList.toggle('on', slim);
+}
+
+// Estensioni: aggiungiAccessorio('handR', mesh) — socket: handR, handL, head, back
+window.aggiungiAccessorio = (socket, object) => {
+  if (!sockets[socket]) throw new Error('Socket sconosciuto: ' + socket);
+  accessories.push({ socket, object }); sockets[socket].add(object);
+};
+window.THREE = THREE;
+
+/* ───────── 5. Controlli a schermo ───────── */
+function button(parent, text, onClick) {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = onClick; parent.append(b); return b;
+}
+function slider(parent, label, min, max, step, value, onInput, onCommit) {
+  const row = document.createElement('div'); row.className = 'sl';
+  const span = document.createElement('span'); span.textContent = label;
+  const range = document.createElement('input'), num = document.createElement('input');
+  range.type = 'range'; num.type = 'number';
+  for (const el of [range, num]) { Object.assign(el, { min, max, step }); el.value = value; el.setAttribute('aria-label', label); }
+  const set = v => { range.value = v; num.value = Math.round(v * 10) / 10; };
+  range.oninput = () => { num.value = range.value; onInput(+range.value); };
+  num.oninput = () => { if (num.value === '' || isNaN(+num.value)) return; const v = Math.min(max, Math.max(min, +num.value)); range.value = v; onInput(v); };
+  range.onchange = num.onchange = () => { set(+range.value); onCommit?.(); };
+  row.append(span, range, num); parent.append(row); return set;
+}
+
+const DEG = Math.PI / 180;
+const getRot = o => [o.rotation.x, o.rotation.y, o.rotation.z].map(r => Math.round(r / DEG * 10) / 10 || 0);
+const setRot = (o, a) => o.rotation.set(a[0] * DEG, a[1] * DEG, a[2] * DEG, 'ZYX');
+
+let selected = 'armR';
+const partButtons = {};
+for (const [id, name, sub] of [...JOINTS, ['root', 'Tutto il corpo']]) {
+  partButtons[id] = button($('parts'), name, () => select(id));
+  if (sub) partButtons[id].className = 'sub';
+}
+const rotSet = ['X', 'Y', 'Z'].map((axis, i) => slider($('rotSliders'), 'Rotaz. ' + axis, -180, 180, 1, 0, v => {
+  const o = target(), r = getRot(o); r[i] = v; setRot(o, r); syncRoot();
+}, commit));
+const rootSet = ['Sposta X', 'Altezza', 'Sposta Z'].map((label, i) => slider($('rootSliders'), label, -24, 24, 0.5, 0, v => {
+  character.position.setComponent(i, v);
+}, commit));
+const rootRotSet = slider($('rootSliders'), 'Gira', -180, 180, 1, 0, v => {
+  const r = getRot(character); r[1] = v; setRot(character, r); syncSliders();
+}, commit);
+
+const target = () => selected === 'root' ? character : joints[selected];
+function syncRoot() {
+  [0, 1, 2].forEach(i => rootSet[i](character.position.getComponent(i)));
+  rootRotSet(getRot(character)[1]);
+}
+function syncSliders() { getRot(target()).forEach((v, i) => rotSet[i](v)); }
+function select(id) {
+  selected = id;
+  for (const k in partButtons) partButtons[k].classList.toggle('on', k === id);
+  for (const k in outlines) outlines[k].forEach(l => l.visible = controlsOn && (k === id || k === CHILD[id]));
+  $('selName').textContent = partButtons[id].textContent;
+  if (controlsOn) gizmo.attach(target()); else gizmo.detach();
+  syncSliders();
+}
+
+/* Gizmo di rotazione e selezione con clic */
+let controlsOn = true;
+const gizmo = new TransformControls(camera, renderer.domElement);
+gizmo.setMode('rotate'); gizmo.setSpace('local'); gizmo.setSize(0.65);
+scene.add(gizmo);
+gizmo.addEventListener('dragging-changed', e => orbit.enabled = !e.value);
+gizmo.addEventListener('objectChange', () => { syncSliders(); syncRoot(); });
+gizmo.addEventListener('mouseUp', () => commit());
+
+const ray = new THREE.Raycaster();
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => down = e.button === 0 && !gizmo.axis ? [e.clientX, e.clientY] : null);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
+  // ignora overlay nascosti e pixel trasparenti
+  const hit = ray.intersectObjects(pickables, false).find(h => {
+    if (h.object.material !== overMat) return true;
+    if (!h.object.visible) return false;
+    const x = Math.min(63, Math.floor(h.uv.x * 64)), y = Math.min(63, Math.floor((1 - h.uv.y) * 64));
+    return skinCtx.getImageData(x, y, 1, 1).data[3] > 127;
+  });
+  if (!hit) return;
+  const id = hit.object.userData.joint;
+  // primo clic: tutto l'arto; secondo clic sulla parte bassa: gomito/ginocchio
+  const limb = Object.keys(CHILD).find(k => CHILD[k] === id);
+  select(limb && selected !== limb && selected !== id ? limb : id);
+});
+
+function setControls(on) { controlsOn = on; $('bControls').classList.toggle('on', on); select(selected); }
+$('bControls').onclick = () => setControls(!controlsOn);
+
+/* ───────── 6. Pose, cronologia, salvataggio ───────── */
+function getPose() {
+  return {
+    formato: 'posa-skin', versione: 1,
+    root: { position: [character.position.x, character.position.y, character.position.z], rotation: getRot(character) },
+    parts: Object.fromEntries(JOINTS.map(([id]) => [id, getRot(joints[id])])),
+  };
+}
+const vec = (a, fallback = [0, 0, 0]) => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) ? a : fallback;
+function setPose(p) {
+  character.position.set(...vec(p.root?.position));
+  setRot(character, vec(p.root?.rotation));
+  for (const [id] of JOINTS) setRot(joints[id], vec(p.parts?.[id]));
+  syncRoot(); syncSliders();
+}
+let history = [], cursor = -1;
+function commit() {
+  const s = JSON.stringify(getPose());
+  if (s === history[cursor]) return;
+  history = history.slice(0, cursor + 1); history.push(s);
+  if (history.length > 100) history.shift();
+  cursor = history.length - 1; updateHistory();
+}
+function updateHistory() { $('bUndo').disabled = cursor <= 0; $('bRedo').disabled = cursor >= history.length - 1; }
+function step(n) { if (!history[cursor + n]) return; cursor += n; setPose(JSON.parse(history[cursor])); updateHistory(); }
+$('bUndo').onclick = () => step(-1);
+$('bRedo').onclick = () => step(1);
+$('bResetPart').onclick = () => {
+  setRot(target(), [0, 0, 0]);
+  if (selected === 'root') character.position.set(0, 0, 0);
+  syncSliders(); syncRoot(); commit();
+};
+$('bResetPose').onclick = () => { setPose({}); commit(); };
+
+const PRESETS = {
+  'In piedi': {},
+  'Camminata': { parts: { armR: [-30, 0, 0], armL: [30, 0, 0], legR: [30, 0, 0], legL: [-30, 0, 0], elbowR: [-15, 0, 0], elbowL: [-15, 0, 0], kneeR: [12, 0, 0] } },
+  'Saluto': { parts: { head: [0, 0, 8], armR: [0, 0, -130], elbowR: [0, 0, -35], armL: [0, 0, 4] } },
+  'Seduto': { root: { position: [0, -10, 0] }, parts: { legR: [-90, -8, 0], legL: [-90, 8, 0], armR: [-30, 0, 0], armL: [-30, 0, 0], elbowR: [-20, 0, 0], elbowL: [-20, 0, 0] } },
+  'Braccio alzato': { parts: { head: [-12, -10, 0], torso: [0, -8, 0], armR: [0, 0, -170], armL: [20, 0, 18], elbowL: [-60, 0, 0], legR: [0, 0, -6], legL: [0, 0, 6] } },
+  'Corsa': { root: { position: [0, 1, 0] }, parts: { torso: [10, 0, 0], head: [-8, 0, 0], armR: [-60, 0, 0], armL: [50, 0, 0], elbowR: [-70, 0, 0], elbowL: [-70, 0, 0], legR: [45, 0, 0], legL: [-50, 0, 0], kneeR: [70, 0, 0], kneeL: [25, 0, 0] } },
+};
+for (const name in PRESETS) button($('presets'), name, () => { setPose(PRESETS[name]); commit(); });
+
+const KEY = 'posaSkin.pose';
+let saved = [];
+try { const v = JSON.parse(localStorage.getItem(KEY)); if (Array.isArray(v)) saved = v.filter(x => x && x.pose && typeof x.name === 'string'); } catch {}
+function store() {
+  try { localStorage.setItem(KEY, JSON.stringify(saved)); return true; }
+  catch { say('Il browser non permette di salvare: usa "Esporta JSON".'); return false; }
+}
+function renderSaved() {
+  $('saved').replaceChildren(...saved.map((s, i) => {
+    const row = document.createElement('div'); row.className = 'row';
+    button(row, s.name, () => { setPose(s.pose); commit(); }).className = 'name';
+    button(row, '✕', () => { if (confirm(`Eliminare la posa "${s.name}"?`)) { saved.splice(i, 1); store(); renderSaved(); } }).title = 'Elimina';
+    return row;
+  }));
+}
+$('bSave').onclick = () => {
+  const name = $('poseName').value.trim() || `Posa ${saved.length + 1}`;
+  const i = saved.findIndex(s => s.name === name);
+  if (i >= 0) saved[i].pose = getPose(); else saved.push({ name, pose: getPose() });
+  if (store()) say(`Posa "${name}" salvata.`);
+  renderSaved(); $('poseName').value = '';
+};
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+$('bExportPose').onclick = () => download(new Blob([JSON.stringify(getPose(), null, 2)], { type: 'application/json' }), 'posa.json');
+$('bImportPose').onclick = () => $('fPose').click();
+$('fPose').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const p = JSON.parse(await file.text());
+    if (p?.formato !== 'posa-skin' || !p.parts) throw new Error();
+    setPose(p); commit(); say('Posa importata.');
+  } catch { say('File non valido: serve un JSON esportato da questa app.'); }
+};
+
+/* ───────── 7. Skin: file, nickname, layer ───────── */
+function loadImage(src) {
+  return new Promise((ok, ko) => {
+    const img = new Image();
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) img.crossOrigin = 'anonymous';
+    const t = setTimeout(() => ko(new Error('timeout')), 7000);
+    img.onload = () => { clearTimeout(t); ok(img); };
+    img.onerror = () => { clearTimeout(t); ko(new Error('immagine non leggibile')); };
+    img.src = src;
+  });
+}
+$('bSkin').onclick = () => $('fSkin').click();
+async function loadFile(file) {
+  const url = URL.createObjectURL(file);
+  try { applySkin(await loadImage(url)); usingDefault = false; say('Skin caricata.'); }
+  catch (e) { say(e.message); }
+  finally { URL.revokeObjectURL(url); }
+}
+$('fSkin').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
+view.ondragover = e => e.preventDefault();
+view.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); };
+
+// Servizi pubblici di terze parti, provati in ordine
+const SOURCES = [
+  async n => {
+    const r = await fetch(`https://api.ashcon.app/mojang/v2/user/${n}`, { signal: AbortSignal.timeout(7000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const t = (await r.json()).textures;
+    return { img: await loadImage('data:image/png;base64,' + t.skin.data), slim: !!t.slim };
+  },
+  async n => ({ img: await loadImage(`https://mc-heads.net/skin/${n}`) }),
+  async n => ({ img: await loadImage(`https://minotar.net/skin/${n}`) }),
+];
+let request = 0;
+$('bNick').onclick = async () => {
+  const n = $('nick').value.trim();
+  if (!/^[A-Za-z0-9_]{1,16}$/.test(n)) return say('Nickname non valido (lettere, numeri e _, massimo 16).');
+  const id = ++request;
+  say('Cerco la skin…', true); $('bNick').disabled = true;
+  try {
+    for (const source of SOURCES) {
+      try {
+        const res = await source(n);
+        if (id !== request) return;
+        applySkin(res.img, res.slim); usingDefault = false;
+        return say(`Skin di ${n} caricata. Se vedi quella predefinita, controlla il nickname.`);
+      } catch (e) { console.warn(e); }
+    }
+    say('Skin non recuperata (offline, servizio bloccato o nickname inesistente). Carica il file .png: la skin attuale resta.');
+  } finally { $('bNick').disabled = false; }
+};
+$('nick').onkeydown = e => { if (e.key === 'Enter' && !$('bNick').disabled) $('bNick').click(); };
+// con la skin predefinita cambiare modello cambia anche personaggio
+const switchModel = s => usingDefault ? applySkin(defaultSkin(s), s) : buildModel(s);
+$('mClassic').onclick = () => switchModel(false);
+$('mSlim').onclick = () => switchModel(true);
+
+const layerBoxes = {};
+for (const k in LAYERS) {
+  const l = document.createElement('label'); l.className = 'chk';
+  const c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; c.onchange = updateLayers;
+  l.append(c, LAYERS[k]); $('layerList').append(l); layerBoxes[k] = c;
+}
+function updateLayers() {
+  for (const k in overlays) overlays[k].forEach(m => m.visible = $('layers').checked && layerBoxes[k].checked);
+}
+$('layers').onchange = updateLayers;
+
+/* ───────── 8. Camera, luci, sfondo ───────── */
+// [azimut, elevazione, distanza, altezza del punto guardato]
+const CAMERAS = {
+  'Frontale': [0, 5, 74, 16], '3/4 sinistra': [-35, 10, 74, 16], '3/4 destra': [35, 10, 74, 16], 'Eroe (dal basso)': [25, -14, 68, 18],
+  'Ritratto': [18, 6, 40, 24], 'Primo piano': [10, 4, 25, 28], 'Retro': [180, 8, 74, 16], 'Dall’alto': [30, 45, 80, 14],
+};
+function setCamera([az, el, dist, h]) {
+  const a = az * DEG, e = el * DEG;
+  orbit.target.set(0, h, 0);
+  camera.position.set(dist * Math.cos(e) * Math.sin(a), h + dist * Math.sin(e), dist * Math.cos(e) * Math.cos(a));
+  orbit.update();
+}
+for (const name in CAMERAS) button($('cams'), name, () => setCamera(CAMERAS[name]));
+let fov = 35;
+slider($('fovSlider'), 'Prospettiva', 15, 90, 1, fov, v => { fov = v; resize(); });
+
+const light = { az: 35, el: 45, dir: 60, amb: 65 };
+function updateLight() {
+  const a = light.az * DEG, e = light.el * DEG;
+  sun.position.set(90 * Math.cos(e) * Math.sin(a), 14 + 90 * Math.sin(e), 90 * Math.cos(e) * Math.cos(a));
+  sun.intensity = light.dir / 100 * Math.PI; ambient.intensity = light.amb / 100 * Math.PI;
+  sun.color.set($('lightColor').value);
+}
+const lightSet = [['az', 'Angolo', -180, 180], ['el', 'Altezza', 0, 90], ['dir', 'Diretta %', 0, 200], ['amb', 'Ambiente %', 0, 200]]
+  .map(([k, label, min, max]) => [k, slider($('lightSliders'), label, min, max, 1, light[k], v => { light[k] = v; updateLight(); })]);
+$('lightColor').oninput = updateLight;
+const LOOKS = {
+  'Pulito': [35, 45, 60, 65, '#ffffff'], 'Tramonto': [-65, 18, 90, 40, '#ffb070'],
+  'Notte': [50, 55, 55, 25, '#8fb0ff'], 'Drammatico': [105, 25, 130, 12, '#ffffff'],
+};
+for (const name in LOOKS) button($('looks'), name, () => {
+  const [az, el, dir, amb, color] = LOOKS[name]; Object.assign(light, { az, el, dir, amb });
+  lightSet.forEach(([k, set]) => set(light[k])); $('lightColor').value = color; updateLight();
+});
+$('shadow').onchange = () => floor.visible = $('shadow').checked;
+$('grid').onchange = () => grid.visible = $('grid').checked;
+function updateBackground() {
+  const mode = $('bgMode').value;
+  view.classList.toggle('checker', mode === 'checker');
+  scene.background = mode === 'solid' ? new THREE.Color($('bgColor').value) : null;
+  $('bgColor').hidden = mode !== 'solid';
+}
+$('bgMode').onchange = updateBackground; $('bgColor').oninput = updateBackground;
+
+/* ───────── 9. Inquadratura ed esportazione ───────── */
+let frameScale = 1; // altezza riquadro / altezza viewport
+function exportSize() {
+  const base = +$('res').value, ratio = +$('ratio').value;
+  // "1080p" indica il lato corto
+  return ratio >= 1 ? [Math.round(base * ratio), base] : [base, Math.round(base / ratio)];
+}
+function resize() {
+  const W = view.clientWidth, H = view.clientHeight; if (!W || !H) return;
+  renderer.setSize(W, H, false);
+  camera.aspect = W / H; camera.fov = fov; camera.updateProjectionMatrix();
+  const ratio = +$('ratio').value;
+  const fh = Math.min(H * 0.96, W * 0.96 / ratio), fw = fh * ratio;
+  Object.assign($('frame').style, { width: fw + 'px', height: fh + 'px', left: (W - fw) / 2 + 'px', top: (H - fh) / 2 + 'px' });
+  frameScale = fh / H;
+  const [w, h] = exportSize(); $('sizeInfo').textContent = `${w} × ${h} px: viene esportato il contenuto del riquadro tratteggiato.`;
+}
+new ResizeObserver(resize).observe(view);
+$('res').onchange = $('ratio').onchange = resize;
+
+$('bPng').onclick = async () => {
+  const [w, h] = exportSize();
+  const hidden = [grid, gizmo, ...Object.values(outlines).flat()].map(o => [o, o.visible]);
+  const pixelRatio = renderer.getPixelRatio();
+  $('bPng').disabled = true;
+  try {
+    hidden.forEach(([o]) => o.visible = false);
+    renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+    const gl = renderer.getContext();
+    if (gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h) throw new Error('La scheda grafica non supporta questa risoluzione: scegline una minore.');
+    camera.aspect = w / h;
+    camera.fov = 2 * Math.atan(Math.tan(fov * DEG / 2) * frameScale) / DEG;
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    const blob = await new Promise(ok => renderer.domElement.toBlob(ok, 'image/png'));
+    if (!blob) throw new Error('Esportazione non riuscita: prova una risoluzione minore.');
+    download(blob, `posa-${w}x${h}.png`); say('PNG scaricato.');
+  } catch (e) { say(e.message); }
+  finally {
+    hidden.forEach(([o, v]) => o.visible = v);
+    renderer.setPixelRatio(pixelRatio); resize();
+    $('bPng').disabled = false;
+  }
+};
+
+$('bSide').onclick = () => $('bSide').classList.toggle('on', document.body.classList.toggle('noside'));
+$('bPreview').onclick = () => {
+  const on = document.body.classList.toggle('preview');
+  $('bPreview').classList.toggle('on', on);
+  if (on) { previewMemory = [controlsOn, grid.visible]; setControls(false); grid.visible = false; }
+  else { setControls(previewMemory[0]); grid.visible = previewMemory[1]; }
+};
+let previewMemory;
+addEventListener('keydown', e => {
+  if (e.target.matches('input[type=text],input[type=number],select')) return;
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    if (k === 'z') { e.preventDefault(); step(e.shiftKey ? 1 : -1); }
+    if (k === 'y') { e.preventDefault(); step(1); }
+  } else if (k === 'p') $('bPreview').click();
+  else if (k === 'c' && !document.body.classList.contains('preview')) $('bControls').click();
+});
+
+/* ───────── Avvio ───────── */
+applySkin(defaultSkin(false), false);
+renderSaved(); updateLight(); updateBackground(); resize(); setCamera(CAMERAS['3/4 destra']); commit();
+renderer.setAnimationLoop(() => { orbit.update(); renderer.render(scene, camera); });
+document.body.dataset.ready = '1';
+</script>
+</body>
+</html>
